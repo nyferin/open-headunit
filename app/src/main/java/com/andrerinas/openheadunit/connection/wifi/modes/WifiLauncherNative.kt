@@ -1,5 +1,7 @@
 package com.andrerinas.openheadunit.connection.wifi.modes
 
+import com.andrerinas.openheadunit.connection.wifi.direct.releaseNativeCreateWindow
+import com.andrerinas.openheadunit.connection.wifi.direct.claimNativeCreateWindow
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.hct.HctServiceObserver
 import android.os.Build
 import android.os.Handler

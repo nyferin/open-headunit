@@ -452,6 +452,7 @@ internal class AapAudio(
      */
     fun process(message: AapMessage): Boolean {
         if (!Channel.isAudio(message.channel) || !AudioMediaPayload.isMedia(message.type)) return false
+        if (!enableAudioSink) return true
         val offset = AudioMediaPayload.offset(message)
         if (offset < 0 && !AudioMediaPayload.requiresAck(message.type)) pendingCsd.remove(message.channel)
         if (offset >= 0) {
@@ -681,7 +682,7 @@ internal class AapAudio(
      * [AudioSinkSetupPolicy] carries what that cost.
      */
     fun precreateAudioTrack(channel: Int) {
-        if (!Channel.isAudio(channel)) return
+        if (!enableAudioSink || !Channel.isAudio(channel)) return
         val hasLiveTrack = audioDecoder.getTrack(channel, decoderSession) != null
         val format = sinkFormats[channel] ?: AudioConfigs.get(channel)
         if (builtFormats[channel] == format && !AudioSinkSetupPolicy.rebuilds(hasLiveTrack,

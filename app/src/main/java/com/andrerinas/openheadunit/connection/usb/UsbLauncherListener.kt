@@ -1,5 +1,6 @@
 package com.andrerinas.openheadunit.connection.usb
 
+import com.andrerinas.openheadunit.aap.launchMainActivityIfNeeded
 import android.content.Context
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager

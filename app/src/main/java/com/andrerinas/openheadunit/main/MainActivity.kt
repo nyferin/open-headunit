@@ -1,5 +1,6 @@
 package com.andrerinas.openheadunit.main
 
+import com.andrerinas.openheadunit.aap.nativeAttemptInFlight
 import android.Manifest
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder

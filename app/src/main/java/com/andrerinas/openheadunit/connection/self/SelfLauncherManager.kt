@@ -1,5 +1,6 @@
 package com.andrerinas.openheadunit.connection.self
 
+import com.andrerinas.openheadunit.aap.stopDummyVpn
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent

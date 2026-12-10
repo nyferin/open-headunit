@@ -1,5 +1,6 @@
 package com.andrerinas.openheadunit.aap
 
+import android.os.Build
 import android.support.v4.media.session.PlaybackStateCompat
 import com.andrerinas.openheadunit.aap.protocol.proto.MediaPlayback
 
@@ -15,4 +16,22 @@ object MediaSessionStatePolicy {
         paused -> PlaybackStateCompat.STATE_PAUSED
         else -> PlaybackStateCompat.STATE_STOPPED
     }
+
+    /**
+     * When Audio Sink is off, audio plays on the phone rather than AA audio channels, so once
+     * Channel.ID_MPB playback status is synced, an AA audio-focus release must not overwrite
+     * phone playback state with STOPPED.
+     */
+    fun shouldApplyAudioFocusChange(
+        audioSinkEnabled: Boolean,
+        syncAaMetadata: Boolean,
+        lastAaPlaybackIsPlaying: Boolean?,
+    ): Boolean = audioSinkEnabled || !syncAaMetadata || lastAaPlaybackIsPlaying == null
+
+    /**
+     * On Android 11+, SystemUI's MediaStyle player derives live progress from PlaybackStateCompat,
+     * so re-posting the notification when only playback position changed is redundant churn.
+     */
+    fun shouldSkipNotificationPositionTick(sdkInt: Int, hasMediaSessionToken: Boolean): Boolean =
+        sdkInt >= Build.VERSION_CODES.R && hasMediaSessionToken
 }

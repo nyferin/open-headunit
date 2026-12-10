@@ -1,5 +1,10 @@
 package com.andrerinas.openheadunit.aap
 
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.clearSelectionCancel
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.onSelectionPromptDismissed
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.onSelectionPromptShown
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.beginDriverSwitch
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.selectDriver
 import com.andrerinas.openheadunit.connection.wifi.scan.WifiScanControl
 import com.andrerinas.openheadunit.connection.SettingsRestartRecovery
 import com.andrerinas.openheadunit.connection.bluetooth.CallControl
@@ -184,6 +189,7 @@ class AapService : Service() {
     // SupervisorJob prevents a child coroutine failure from cancelling the whole scope
     val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
+<<<<<<< HEAD
     // Set in onCreate, so nothing outlives the service. sessionPhoneAddress is the Native AA peer.
     private var callControl: CallControl? = null
     private var sessionPhoneAddress: String? = null
@@ -194,8 +200,13 @@ class AapService : Service() {
     private var uiModeManager: UiModeManager? = null
     private var carModeState = CarModeSessionPolicy.State()
     private var nightModeManager: NightModeManager? = null
+=======
+    internal var uiModeManager: UiModeManager? = null
+    internal var carModeState = CarModeSessionPolicy.State()
+    internal var nightModeManager: NightModeManager? = null
+>>>>>>> fbf81000 (chore: update project files)
     private var wifiAutoStartReceiver: WifiAutoStartReceiver? = null
-    private var mediaSession: MediaSessionCompat? = null
+    internal var mediaSession: MediaSessionCompat? = null
     private val hctWppOwnerDelegate = lazy {
         com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.hct.HctWppOwner(this)
     }
@@ -210,19 +221,19 @@ class AapService : Service() {
         if (hctWppOwnerDelegate.isInitialized()) hctWppOwner.park(onlyCompleted)
     }
 
-    private val wifiLauncherManager = WifiLauncherManager(this)
+    internal val wifiLauncherManager = WifiLauncherManager(this)
 
     /**
      * Counts this unit's own WiFi scans into the log. Nothing acts on it; it exists so a reporter's
      * capture can carry the one piece of evidence the periodic-outage theory has always lacked.
      */
     private val stationScanMonitor = StationScanMonitor()
-    private val usbLauncherManager = UsbLauncherManager(this)
+    internal val usbLauncherManager = UsbLauncherManager(this)
 
     fun checkAlreadyConnectedUsb() {
         usbLauncherManager.checkAlreadyConnected(force = true)
     }
-    private val carPlayBoxLazy = lazy {
+    internal val carPlayBoxLazy = lazy {
         val app = App.provide(this)
         CarPlayBoxManager(
             serviceScope,
@@ -304,7 +315,7 @@ class AapService : Service() {
 
     val carPlayWirelessManagerIfMade: com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessManager?
         get() = if (carPlayWirelessLazy.isInitialized()) carPlayWirelessLazy.value else null
-    private val selfLauncherManager = SelfLauncherManager(this, wifiLauncherManager)
+    internal val selfLauncherManager = SelfLauncherManager(this, wifiLauncherManager)
     private val carKeysManager by lazy { App.provide(this).carKeysManager }
 
     /**
@@ -322,7 +333,7 @@ class AapService : Service() {
     @Volatile
     var discoveryDormantAfterWifiLoss: Boolean = false
 
-    private inline fun <T> safeMediaSessionCall(crossinline block: (MediaSessionCompat) -> T): T? {
+    internal inline fun <T> safeMediaSessionCall(crossinline block: (MediaSessionCompat) -> T): T? {
         if (isDestroying) return null
         val session = mediaSession ?: return null
         return try {
@@ -334,17 +345,27 @@ class AapService : Service() {
         }
     }
 
-    private var aaPresentationSession: AaPresentationSession? = null
-    private var lastAaMediaMetadata: MediaPlayback.MediaMetaData? = null
-    private var lastAaPlaybackPositionMs: Long = 0L
-    private var lastAaPlaybackIsPlaying: Boolean? = null
-    private var lastAaPlaybackPaused = false
+    internal var aaPresentationSession: AaPresentationSession? = null
+    internal var lastAaMediaMetadata: MediaPlayback.MediaMetaData? = null
+    internal var lastAaPlaybackPositionMs: Long = 0L
+    internal var lastAaPlaybackIsPlaying: Boolean? = null
+    internal var lastAaPlaybackPaused = false
     private val reconnectPlayback = ReconnectPlaybackSnapshot()
-    private var mediaSessionIsPlaying = false
-    private var mediaMetadataDecodeJob: Job? = null
+    internal var mediaSessionIsPlaying = false
+    internal var mediaMetadataDecodeJob: Job? = null
     private var autoResumePlaybackJob: Job? = null
     /** Decoded on a background thread in [scheduleApplyAaMediaMetadata]; reused for notification updates on position ticks. */
-    private var cachedAaAlbumArtBitmap: Bitmap? = null
+    internal var cachedAaAlbumArtBitmap: Bitmap? = null
+    internal data class MediaNotificationSnapshot(
+        val song: String,
+        val artist: String,
+        val album: String,
+        val durationSeconds: Long,
+        val isPlaying: Boolean,
+        val albumArt: Bitmap?,
+        val token: MediaSessionCompat.Token?
+    )
+    internal var lastMediaNotificationSnapshot: MediaNotificationSnapshot? = null
     private var settingsPrefs: SharedPreferences? = null
     private var deviceHackManager: DeviceHackManager? = null
     private val deviceHackPreferenceListener =
@@ -360,7 +381,95 @@ class AapService : Service() {
         )
     }
     private val settings: Settings by lazy { App.provide(this).settings }
-    private val mediaNotification by lazy { BackgroundNotification(this) }
+    internal val mediaNotification by lazy { BackgroundNotification(this) }
+
+    /**
+     * Acquires a partial wake lock to resist MediaTek/Reglink background power
+     * saving that force-stops third-party apps when ACC is off.
+     * The wake lock has a 10-minute timeout as a safety net.
+     */
+    internal fun acquireBootWakeLock() {
+        if (bootWakeLock?.isHeld == true) return
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        bootWakeLock = pm.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "HeadunitRevived::BootAutoStart"
+        ).apply {
+            acquire(10 * 60 * 1000L) // 10 minute timeout
+        }
+        AppLog.i("Boot WakeLock acquired (10min timeout)")
+
+        // Log battery optimization status for diagnostics
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val exempt = pm.isIgnoringBatteryOptimizations(packageName)
+            AppLog.i("Battery optimization exempt: $exempt")
+        }
+    }
+
+    internal fun launchMainActivityOnBoot() {
+        // Android < 10: no background activity start restrictions
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            AppLog.i("Boot auto-start: launching directly (API ${Build.VERSION.SDK_INT} < 29)")
+            launchDirectly()
+            return
+        }
+
+        // Android 10+: try overlay trampoline (bypasses all known OEM restrictions)
+        if (AppPermissions.isOverlayGranted(this)) {
+            AppLog.i("Boot auto-start: launching via overlay window trampoline")
+            if (launchViaOverlayTrampoline()) return
+        }
+
+        // Fallback: full-screen intent notification
+        AppLog.i("Boot auto-start: falling back to full-screen intent notification")
+        launchViaFullScreenIntent()
+    }
+
+    fun updateMediaSessionState(isPlaying: Boolean, paused: Boolean = false) {
+        if (!shouldActivateMediaSession()) {
+            mediaSessionIsPlaying = false
+            safeMediaSessionCall {
+                it.isActive = false
+                it.setPlaybackState(
+                    PlaybackStateCompat.Builder()
+                        .setState(PlaybackStateCompat.STATE_NONE, 0L, 0.0f)
+                        .setActions(0)
+                        .build()
+                )
+            }
+            return
+        }
+
+        mediaSessionIsPlaying = isPlaying
+        var actions = PlaybackStateCompat.ACTION_STOP or
+                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackStateCompat.ACTION_PLAY_PAUSE
+
+        val state = MediaSessionStatePolicy.sessionState(isPlaying, paused)
+        actions = actions or if (isPlaying) PlaybackStateCompat.ACTION_PAUSE else PlaybackStateCompat.ACTION_PLAY
+
+        safeMediaSessionCall {
+            it.setPlaybackState(
+                PlaybackStateCompat.Builder()
+                    .setState(state, lastAaPlaybackPositionMs, if (isPlaying) 1.0f else 0.0f)
+                    .setActions(actions)
+                    .build()
+            )
+        }
+        AppLog.d(
+            "MediaSession: State updated to ${if (isPlaying) "PLAYING" else if (paused) "PAUSED" else "STOPPED"}, positionMs=$lastAaPlaybackPositionMs"
+        )
+    }
+
+    internal fun refreshMediaSessionState() {
+        lastAaPlaybackIsPlaying?.let { updateMediaSessionState(it, lastAaPlaybackPaused) }
+    }
+
+    internal fun cancelMediaNotification() {
+        lastMediaNotificationSnapshot = null
+        mediaNotification.cancel()
+    }
 
     /** Last `NetworkCallback.onAvailable` we acted on, for the debounce in [registerNetworkMonitor]. */
     private var lastNetworkAvailableKickMs: Long = 0L
@@ -435,7 +544,7 @@ class AapService : Service() {
      * Set to `true` before calling [stopSelf] or entering [onDestroy] to suppress any
      * flow observers that would otherwise update the already-dismissed notification.
      */
-    private var isDestroying = false
+    internal var isDestroying = false
     internal val isStopping: Boolean get() = isDestroying
     private var hasEverConnected = false
 
@@ -461,8 +570,8 @@ class AapService : Service() {
     /** When the live session started projecting, for [SessionStateIntent.EXTRA_UPTIME_MS]. */
     @Volatile private var projectingSinceMs = 0L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private var wifiLock: WifiManager.WifiLock? = null
-    private var lowLatencyWifiLock: WifiManager.WifiLock? = null
+    internal var wifiLock: WifiManager.WifiLock? = null
+    internal var lowLatencyWifiLock: WifiManager.WifiLock? = null
 
     private var wifiReadyCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -483,7 +592,7 @@ class AapService : Service() {
      * Keeps the CPU active while the head unit runs without ACC, making the
      * service harder for MediaTek's background power saving to kill.
      */
-    private var bootWakeLock: PowerManager.WakeLock? = null
+    internal var bootWakeLock: PowerManager.WakeLock? = null
 
     /**
      * Runtime-registered receiver for MEDIA_BUTTON intents.
@@ -529,39 +638,39 @@ class AapService : Service() {
      * Pending "a watched Bluetooth device went away" timers, one per address. Touched only from
      * the main thread, where the receiver and the timer bodies both run, so it needs no locking.
      */
-    private val btAutoDisconnectJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
+    internal val btAutoDisconnectJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
 
     /**
      * Set just before an auto-disconnect ends the session, to its log label: the stack must stay
      * down afterwards, which for Helper and Auto means undoing their user-exit discovery restart.
      */
     @Volatile
-    private var pendingStandDown: Any? = null
+    internal var pendingStandDown: Any? = null
     /** The log label of [pendingStandDown]'s auto-disconnect; read with it. */
     @Volatile
-    private var pendingStandDownLabel: String? = null
+    internal var pendingStandDownLabel: String? = null
 
     /** The pending external-power timer; main thread only. */
-    private var externalPowerJob: kotlinx.coroutines.Job? = null
-    @Volatile private var screenOffAfterStandDown = false
-    @Volatile private var externalPowerTurnedScreenOff = false
-    @Volatile private var externalPowerReturnOwed = false
-    private var externalPowerEndedWireless = false
+    internal var externalPowerJob: kotlinx.coroutines.Job? = null
+    @Volatile internal var screenOffAfterStandDown = false
+    @Volatile internal var externalPowerTurnedScreenOff = false
+    @Volatile internal var externalPowerReturnOwed = false
+    internal var externalPowerEndedWireless = false
     // The session end runs on IO and power back on main; the lock hands the return over between them.
-    private val externalPowerLock = Any()
-    private var externalPowerEnding = false
-    private var externalPowerBackWhileEnding = false
-    private var externalPowerEndReached = false
-    private var externalPowerEndGeneration = 0
+    internal val externalPowerLock = Any()
+    internal var externalPowerEnding = false
+    internal var externalPowerBackWhileEnding = false
+    internal var externalPowerEndReached = false
+    internal var externalPowerEndGeneration = 0
     // A wired session's wireless re-arm, held by a pending stand-down and then owed to power back.
     @Volatile private var wiredRearmHeldForStandDown = false
-    @Volatile private var wiredRearmOwedToPowerBack = false
+    @Volatile internal var wiredRearmOwedToPowerBack = false
 
     private val commManager get() = App.provide(this).commManager
 
     fun isSelfModeActive() = selfLauncherManager.isActive
 
-    private fun shouldActivateMediaSession(): Boolean {
+    internal fun shouldActivateMediaSession(): Boolean {
         return MediaSessionActivationPolicy.shouldActivate(
             isLoopbackSession = commManager.isLoopbackSession
         )
@@ -601,237 +710,6 @@ class AapService : Service() {
         }
     }
 
-    private fun shouldSyncAaMediaMetadata(): Boolean {
-        return MediaSessionActivationPolicy.shouldSyncAaMetadata(
-            isLoopbackSession = commManager.isLoopbackSession,
-            userPreference = App.provide(this).settings.syncMediaSessionWithAaMetadata
-        )
-    }
-
-    /**
-     * Whether a Native AA poke or handshake is in flight, for callers outside the service that
-     * cannot reach the launcher. Null when Native is not the armed mode.
-     */
-    fun nativeAttemptInFlight(): Boolean? =
-        (wifiLauncherManager.active as? WifiLauncherNative)?.handshakeManager?.isAttemptInFlight()
-
-    fun updateMediaSessionState(isPlaying: Boolean, paused: Boolean = false) {
-        if (!shouldActivateMediaSession()) {
-            mediaSessionIsPlaying = false
-            safeMediaSessionCall {
-                it.isActive = false
-                it.setPlaybackState(
-                    PlaybackStateCompat.Builder()
-                        .setState(PlaybackStateCompat.STATE_NONE, 0L, 0.0f)
-                        .setActions(0)
-                        .build()
-                )
-            }
-            return
-        }
-
-        mediaSessionIsPlaying = isPlaying
-        var actions = PlaybackStateCompat.ACTION_STOP or
-                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
-                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-                PlaybackStateCompat.ACTION_PLAY_PAUSE
-
-        val state = MediaSessionStatePolicy.sessionState(isPlaying, paused)
-        actions = actions or if (isPlaying) PlaybackStateCompat.ACTION_PAUSE else PlaybackStateCompat.ACTION_PLAY
-
-        safeMediaSessionCall {
-            it.setPlaybackState(
-                PlaybackStateCompat.Builder()
-                    .setState(state, lastAaPlaybackPositionMs, if (isPlaying) 1.0f else 0.0f)
-                    .setActions(actions)
-                    .build()
-            )
-        }
-        AppLog.d(
-            "MediaSession: State updated to ${if (isPlaying) "PLAYING" else if (paused) "PAUSED" else "STOPPED"}, positionMs=$lastAaPlaybackPositionMs"
-        )
-    }
-
-    private fun applyPlaceholderMediaMetadata() {
-        if (!shouldActivateMediaSession()) {
-            safeMediaSessionCall { it.setMetadata(null) }
-            return
-        }
-        safeMediaSessionCall {
-            it.setMetadata(
-                MediaMetadataCompat.Builder()
-                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, getString(R.string.video))
-                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, getString(R.string.media_session_aa_status_placeholder))
-                    .build()
-            )
-        }
-    }
-
-    private fun refreshMediaSessionMetadataForPrefsChange() {
-        if (isDestroying) return
-        val sync = shouldSyncAaMediaMetadata()
-        if (!sync) {
-            applyPlaceholderMediaMetadata()
-            cachedAaAlbumArtBitmap = null
-            mediaNotification.cancel()
-        } else {
-            val last = lastAaMediaMetadata
-            if (last != null) {
-                scheduleApplyAaMediaMetadata(last)
-            } else {
-                applyPlaceholderMediaMetadata()
-                cachedAaAlbumArtBitmap = null
-                mediaNotification.cancel()
-            }
-        }
-    }
-
-    private fun clearAaPresentationMetadata() {
-        mediaMetadataDecodeJob?.cancel()
-        mediaMetadataDecodeJob = null
-        lastAaMediaMetadata = null
-        cachedAaAlbumArtBitmap = null
-        mediaNotification.cancel()
-        applyPlaceholderMediaMetadata()
-    }
-
-    private fun onAaPresentationClosed(session: AaPresentationSession) {
-        if (!isDestroying && aaPresentationSession === session) clearAaPresentationMetadata()
-        // Keep the last playback state until onDisconnected records resume intent. A new
-        // session resets it on its first update even if that state-flow emission was skipped.
-    }
-
-    private fun acceptPresentationSession(session: AaPresentationSession): Boolean {
-        if (isDestroying || !session.isActive) return false
-        if (aaPresentationSession !== session) {
-            // StateFlow may skip a short Disconnected state. The first update of a new session
-            // must still start without the previous title, position or in-flight artwork.
-            if (aaPresentationSession != null) clearAaPresentationMetadata()
-            lastAaPlaybackPositionMs = 0L
-            lastAaPlaybackIsPlaying = null
-            lastAaPlaybackPaused = false
-            aaPresentationSession = session
-        }
-        return true
-    }
-
-    private fun onAaMediaMetadataFromPhone(meta: MediaPlayback.MediaMetaData, session: AaPresentationSession) {
-        if (!acceptPresentationSession(session)) return
-        lastAaMediaMetadata = meta
-        if (!shouldSyncAaMediaMetadata()) return
-        // Avoid showing a previous track's art with new title/artist until decode finishes.
-        cachedAaAlbumArtBitmap = null
-        scheduleApplyAaMediaMetadata(meta)
-    }
-
-    private fun onAaPlaybackStatusFromPhone(status: MediaPlayback.MediaPlaybackStatus, session: AaPresentationSession) {
-        if (!acceptPresentationSession(session)) return
-        if (status.hasPlaybackSeconds()) {
-            lastAaPlaybackPositionMs = status.playbackSeconds.protoUint32ToLong() * 1000L
-        }
-        val isPlayingFromStatus = resolveIsPlayingFromStatus(status)
-        lastAaPlaybackIsPlaying = isPlayingFromStatus
-        mediaSessionIsPlaying = isPlayingFromStatus
-        lastAaPlaybackPaused = MediaSessionStatePolicy.phonePaused(
-            if (status.hasState()) status.state else null, lastAaPlaybackPaused,
-        )
-
-        if (!shouldSyncAaMediaMetadata()) return
-        updateMediaSessionState(isPlayingFromStatus, lastAaPlaybackPaused)
-        lastAaMediaMetadata?.let { updateMediaNotification(it) }
-    }
-
-    private fun resolveIsPlayingFromStatus(status: MediaPlayback.MediaPlaybackStatus): Boolean {
-        if (!status.hasState()) return lastAaPlaybackIsPlaying ?: mediaSessionIsPlaying
-        return when (status.state) {
-            MediaPlayback.MediaPlaybackStatus.State.PLAYING -> true
-            MediaPlayback.MediaPlaybackStatus.State.STOPPED,
-            MediaPlayback.MediaPlaybackStatus.State.PAUSED -> false
-        }
-    }
-
-    private fun updateMediaNotification(meta: MediaPlayback.MediaMetaData) {
-        if (!shouldSyncAaMediaMetadata()) return
-        mediaNotification.notify(
-            metadata = meta,
-            playbackSeconds = lastAaPlaybackPositionMs / 1000L,
-            isPlaying = lastAaPlaybackIsPlaying ?: mediaSessionIsPlaying,
-            albumArtBitmap = cachedAaAlbumArtBitmap
-        )
-    }
-
-    private fun scheduleApplyAaMediaMetadata(meta: MediaPlayback.MediaMetaData) {
-        val session = aaPresentationSession ?: return
-        if (!session.isActive) return
-        mediaMetadataDecodeJob?.cancel()
-        mediaMetadataDecodeJob = serviceScope.launch(Dispatchers.Default) {
-            val bytes = if (meta.hasAlbumArt() && !meta.albumArt.isEmpty) meta.albumArt.toByteArray() else null
-            val bitmap = bytes?.let { decodeAlbumArt(it) }
-            if (!isActive) return@launch
-            withContext(Dispatchers.Main) {
-                if (isDestroying || !session.isActive || aaPresentationSession !== session) return@withContext
-                if (!shouldSyncAaMediaMetadata()) return@withContext
-                // Drop stale decode results if newer metadata arrived while we were decoding.
-                if (lastAaMediaMetadata !== meta) return@withContext
-                cachedAaAlbumArtBitmap = bitmap
-                applyAaMediaMetadataToSession(meta, bitmap)
-                updateMediaNotification(meta)
-            }
-        }
-    }
-
-    private fun decodeAlbumArt(bytes: ByteArray): Bitmap? {
-        if (bytes.isEmpty()) return null
-        return try {
-            val opts = BitmapFactory.Options()
-            opts.inJustDecodeBounds = true
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-            if (opts.outWidth <= 0 || opts.outHeight <= 0) {
-                opts.inJustDecodeBounds = false
-                opts.inSampleSize = 1
-                return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-            }
-            var sampleSize = 1
-            val maxDim = 720
-            while (opts.outWidth / sampleSize > maxDim || opts.outHeight / sampleSize > maxDim) {
-                sampleSize *= 2
-            }
-            opts.inJustDecodeBounds = false
-            opts.inSampleSize = sampleSize
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-        } catch (_: OutOfMemoryError) {
-            null
-        }
-    }
-
-    private fun applyAaMediaMetadataToSession(meta: MediaPlayback.MediaMetaData, albumArt: Bitmap?) {
-        if (!shouldSyncAaMediaMetadata()) return
-        if (mediaSession == null) return
-        val title = when {
-            meta.hasSong() && meta.song.isNotBlank() -> meta.song
-            else -> getString(R.string.video)
-        }
-        val artist = when {
-            meta.hasArtist() && meta.artist.isNotBlank() -> meta.artist
-            else -> getString(R.string.media_session_aa_status_placeholder)
-        }
-        val b = MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
-        if (meta.hasAlbum() && meta.album.isNotBlank()) {
-            b.putString(MediaMetadataCompat.METADATA_KEY_ALBUM, meta.album)
-        }
-        if (meta.hasDurationSeconds()) {
-            val durationSec = meta.durationSeconds.protoUint32ToLong()
-            if (durationSec > 0L) {
-                b.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationSec * 1000L)
-            }
-        }
-        if (albumArt != null) {
-            b.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, albumArt)
-        }
-        safeMediaSessionCall { it.setMetadata(b.build()) }
-    }
 
     // Receives ACTION_REQUEST_NIGHT_MODE_UPDATE broadcasts sent by the key-binding handler
     // when the user presses the night-mode toggle key.
@@ -1479,90 +1357,6 @@ class AapService : Service() {
         }
     }
 
-    private fun carModeOwnerPrefs() = getSharedPreferences(CAR_MODE_OWNER_PREFS, MODE_PRIVATE)
-
-    /** Clears a Car Mode hold that a force-stop or crash left behind. It enables nothing: a session does that. */
-    private fun setupCarMode() {
-        val held = carModeOwnerPrefs().getBoolean(CAR_MODE_HELD_KEY, false)
-        val action = CarModeSessionPolicy.atCreate(held)
-        if (action == CarModeSessionPolicy.Action.NONE) {
-            AppLog.i("AapService: Car mode untouched (service start)")
-        } else {
-            applyCarMode(action, "service start, stale hold")
-        }
-    }
-
-    private fun carPlayLiveNow(): Boolean = CarModeSessionPolicy.carPlaySecured(
-        carPlayNativeManagerIfMade?.phase?.value,
-        carPlayWirelessManagerIfMade?.phase?.value,
-        if (carPlayBoxLazy.isInitialized()) carPlayBoxLazy.value.state.value else null,
-    )
-
-    /** Car Mode follows a live Android Auto session or a secured CarPlay session. */
-    private fun syncCarMode(state: CommManager.ConnectionState) {
-        val aaLive = state is CommManager.ConnectionState.HandshakeComplete ||
-            state is CommManager.ConnectionState.TransportStarted
-        stepCarMode(aaLive, carPlayLiveNow(), state is CommManager.ConnectionState.Disconnected)
-    }
-
-    private fun syncCarModeFromCarPlay() {
-        val state = commManager.connectionState.value
-        val aaLive = state is CommManager.ConnectionState.HandshakeComplete ||
-            state is CommManager.ConnectionState.TransportStarted
-        val carPlayLive = carPlayLiveNow()
-        stepCarMode(aaLive, carPlayLive, !carPlayLive)
-    }
-
-    private fun stepCarMode(aaLive: Boolean, carPlayLive: Boolean, ended: Boolean) {
-        val step = CarModeSessionPolicy.step(
-            carModeState, aaLive, carPlayLive, ended, App.provide(this).settings.isCarLauncherActive
-        )
-        carModeState = step.state
-        applyCarMode(step.action, if (step.action == CarModeSessionPolicy.Action.ENABLE) "session" else "session end")
-    }
-
-    private fun watchCarModeSource(phase: kotlinx.coroutines.flow.Flow<*>) {
-        serviceScope.launch { phase.collect { syncCarModeFromCarPlay() } }
-    }
-
-    private fun applyCarMode(action: CarModeSessionPolicy.Action, why: String) {
-        try {
-            when (action) {
-                CarModeSessionPolicy.Action.ENABLE -> {
-                    val mgr = uiModeManager ?: (getSystemService(UI_MODE_SERVICE) as? UiModeManager) ?: return
-                    uiModeManager = mgr
-                    carModeOwnerPrefs().edit().putBoolean(CAR_MODE_HELD_KEY, true).commit()
-                    mgr.enableCarMode(0)
-                    AppLog.i("AapService: Car mode on ($why)")
-                }
-                CarModeSessionPolicy.Action.DISABLE -> {
-                    val mgr = uiModeManager ?: (getSystemService(UI_MODE_SERVICE) as? UiModeManager)
-                    mgr?.disableCarMode(0)
-                    carModeOwnerPrefs().edit().putBoolean(CAR_MODE_HELD_KEY, false).commit()
-                    AppLog.i("AapService: Car mode off ($why)")
-                }
-                CarModeSessionPolicy.Action.SKIP_FOR_LAUNCHER ->
-                    AppLog.i("AapService: Car launcher is active, skipping enableCarMode to prevent 'Driving app running' notification")
-                CarModeSessionPolicy.Action.NONE -> {}
-            }
-        } catch (e: Exception) {
-            AppLog.w("AapService: Car mode $action failed: ${e.message}")
-        }
-    }
-
-    /** Initialises [NightModeManager] and forwards night-mode changes to Android Auto via AAP. */
-    private fun setupNightMode() {
-        nightModeManager = NightModeManager(this, App.provide(this).settings) { isNight ->
-            AppLog.i("NightMode update: $isNight")
-            commManager.send(NightModeEvent(isNight))
-            // Also notify local components (for AA monochrome filter)
-            val intent = Intent(ACTION_NIGHT_MODE_CHANGED).apply {
-                setPackage(packageName)
-                putExtra("isNight", isNight)
-            }
-            sendBroadcast(intent)
-        }
-    }
 
     /**
      * Tells automation tools what the session is doing. Implicit and unguarded, because automation
@@ -1863,7 +1657,7 @@ class AapService : Service() {
         val shouldActivate = shouldActivateMediaSession()
         safeMediaSessionCall { it.isActive = shouldActivate }
         if (shouldActivate) {
-            updateMediaSessionState(true)
+            updateMediaSessionState(lastAaPlaybackIsPlaying ?: false, lastAaPlaybackPaused)
             applyPlaceholderMediaMetadata()
         } else {
             updateMediaSessionState(false)
@@ -1871,7 +1665,13 @@ class AapService : Service() {
 
         // Link audio focus state changes to our MediaSession state
         commManager.onAudioFocusStateChanged = { isPlaying ->
-            if (shouldActivateMediaSession()) {
+            if (shouldActivateMediaSession() &&
+                MediaSessionStatePolicy.shouldApplyAudioFocusChange(
+                    audioSinkEnabled = settings.enableAudioSink,
+                    syncAaMetadata = shouldSyncAaMediaMetadata(),
+                    lastAaPlaybackIsPlaying = lastAaPlaybackIsPlaying,
+                )
+            ) {
                 // The phone releases focus after a pause, so a focus loss must not turn PAUSED into STOPPED.
                 updateMediaSessionState(isPlaying, lastAaPlaybackPaused)
             }
@@ -2015,7 +1815,7 @@ class AapService : Service() {
         projectionRaiseJob = null
     }
 
-    private fun launchProjectionViaNotification(launchIntent: Intent, displayOptions: Bundle? = null) {
+    internal fun launchProjectionViaNotification(launchIntent: Intent, displayOptions: Bundle? = null) {
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
         val fullScreenPi = PendingIntent.getActivity(
@@ -2047,6 +1847,16 @@ class AapService : Service() {
             setFlags(
                 MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
                     MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
+            )
+            val sessionActivityFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            setSessionActivity(
+                PendingIntent.getActivity(
+                    this@AapService,
+                    0,
+                    AapProjectionActivity.intent(this@AapService),
+                    sessionActivityFlags
+                )
             )
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
@@ -2291,7 +2101,7 @@ class AapService : Service() {
         lastAaPlaybackIsPlaying = null
         lastAaPlaybackPaused = false
         cachedAaAlbumArtBitmap = null
-        mediaNotification.cancel()
+        cancelMediaNotification()
         applyPlaceholderMediaMetadata()
         // Keep MediaSession alive across disconnect/reconnect cycles.
         // Only deactivate it — do NOT release it. A released session can no longer
@@ -2893,276 +2703,9 @@ class AapService : Service() {
         }
     }
 
-    private fun isSessionUp(): Boolean =
+    internal fun isSessionUp(): Boolean =
         commManager.isConnected || commManager.connectionState.value is CommManager.ConnectionState.Connecting
 
-    private fun armBtAutoDisconnect(mac: String) {
-        if (!isSessionUp()) {
-            // Deliberately not a stand-down of the wireless stack. Native AA's wake poke holds a
-            // socket to the phone and closes it every cycle while it waits, which raises exactly
-            // this event; standing down here would silence the poke while the phone is answering.
-            AppLog.i("AapService: Bluetooth auto-disconnect: $mac went away, but nothing is projecting; leaving the connection stack alone.")
-            return
-        }
-        val delayMs = BtAutoDisconnectPolicy.graceDelayMs(App.provide(this).settings.autoDisconnectBtDelaySeconds)
-        btAutoDisconnectJobs.remove(mac)?.cancel()
-        AppLog.i("AapService: Bluetooth auto-disconnect: $mac went away; ending the session in ${delayMs}ms unless it comes back.")
-        btAutoDisconnectJobs[mac] = serviceScope.launch {
-            delay(delayMs)
-            btAutoDisconnectJobs.remove(mac)
-            fireBtAutoDisconnect(mac)
-        }
-    }
-
-    private fun fireBtAutoDisconnect(mac: String) {
-        val sessionUp = isSessionUp()
-        val ownCloseMs = (wifiLauncherManager.active as? WifiLauncherNative)?.handshakeManager?.msSinceOwnSocketClose(mac)
-        // The device coming back cancels the job on this same thread, so a job that runs never
-        // saw it return; the parameter exists so the rule is complete where it is tested.
-        if (!BtAutoDisconnectPolicy.shouldEndSession(sessionUp, deviceCameBack = false, msSinceOwnSocketClose = ownCloseMs)) {
-            AppLog.i("AapService: Bluetooth auto-disconnect: not ending the session for $mac (up=$sessionUp, ownCloseMs=$ownCloseMs).")
-            return
-        }
-        AppLog.i("AapService: Bluetooth auto-disconnect: $mac stayed away; ending the session the way the Exit button does.")
-        pendingStandDown = wifiLauncherManager.cleanupTicket()
-        pendingStandDownLabel = "Bluetooth auto-disconnect"
-        commManager.disconnect(sendByeBye = true, isUserExit = true)
-    }
-
-    private fun armExternalPowerDisconnect() {
-        val settings = App.provide(this).settings
-        val sessionUp = isSessionUp()
-        when (ExternalPowerDisconnectPolicy.onPowerEvent(settings.externalPowerDisconnect, connected = false, sessionUp,
-            settings.externalPowerScreenOff)) {
-            ExternalPowerArm.IGNORE, ExternalPowerArm.CANCEL -> {}
-            ExternalPowerArm.NOTHING_PROJECTING -> {
-                // Not a stand-down, for the reason armBtAutoDisconnect gives.
-                AppLog.i("AapService: external-power disconnect: power lost, but nothing is projecting; leaving the connection stack alone.")
-            }
-            ExternalPowerArm.ARM -> {
-                val delayMs = ExternalPowerDisconnectPolicy.delayMs(settings.externalPowerDisconnectDelaySeconds)
-                AppLog.i("AapService: external-power disconnect: power lost; ending the session in ${delayMs}ms unless it comes back.")
-                startExternalPowerTimer(delayMs, screenOnly = false)
-            }
-            ExternalPowerArm.ARM_SCREEN_ONLY -> {
-                val delayMs = ExternalPowerDisconnectPolicy.delayMs(settings.externalPowerDisconnectDelaySeconds)
-                AppLog.i("AapService: external-power disconnect: power lost with nothing projecting; turning the screen off in ${delayMs}ms unless it comes back.")
-                startExternalPowerTimer(delayMs, screenOnly = true)
-            }
-        }
-    }
-
-    private fun startExternalPowerTimer(delayMs: Long, screenOnly: Boolean) {
-        externalPowerJob?.cancel()
-        externalPowerJob = serviceScope.launch {
-            // A delay counts uptime, which stops while the SoC sleeps on battery: hold the CPU
-            // for the wait, and step against elapsedRealtime so a missed sleep fires on waking.
-            val hold = holdCpuFor(delayMs + EXTERNAL_POWER_HOLD_MARGIN_MS)
-            try {
-                val deadline = SystemClock.elapsedRealtime() + delayMs
-                while (App.provide(this@AapService).settings.externalPowerDisconnect) {
-                    val left = deadline - SystemClock.elapsedRealtime()
-                    if (left <= 0) break
-                    delay(minOf(left, EXTERNAL_POWER_STEP_MS))
-                }
-                externalPowerJob = null
-                if (screenOnly) fireExternalPowerScreenOnly() else fireExternalPowerDisconnect()
-            } finally {
-                if (hold?.isHeld == true) hold.release()
-            }
-        }
-    }
-
-    /** A session up, or a Native AA handshake in flight or settling, which a dark screen would strand. */
-    private fun isSessionUpOrForming(): Boolean {
-        val handshake = (wifiLauncherManager.active as? WifiLauncherNative)?.handshakeManager
-        return isSessionUp() || handshake?.isHandshakeInFlight() == true || handshake?.isHandoffSettling() == true
-    }
-
-    private fun fireExternalPowerScreenOnly() {
-        val settings = App.provide(this).settings
-        val grantHeld = ScreenPower.hasLockGrant(this)
-        val outcome = ExternalPowerDisconnectPolicy.screenOnlyOutcome(
-            settings.externalPowerDisconnect, settings.externalPowerScreenOff, grantHeld,
-            isSessionUpOrForming(), chargerBack = isExternalPowerPresent()
-        )
-        when (outcome) {
-            ScreenOnlyOutcome.SKIP_POWER_BACK, ScreenOnlyOutcome.SKIP_DISABLED -> {}
-            ScreenOnlyOutcome.SKIP_SESSION ->
-                AppLog.i("AapService: external-power disconnect: a session is up or forming; leaving the screen on.")
-            ScreenOnlyOutcome.NO_GRANT ->
-                AppLog.w("AapService: external-power disconnect: screen not turned off, no device admin grant")
-            ScreenOnlyOutcome.SCREEN_OFF -> {
-                AppLog.i("AapService: external-power disconnect: power stayed away with nothing projecting; turning the screen off.")
-                externalPowerTurnedScreenOff = ScreenPower.turnOff(this)
-                AppLog.i("AapService: external-power disconnect: screen off " +
-                    if (externalPowerTurnedScreenOff) "done." else "refused by the system.")
-            }
-        }
-    }
-
-    private fun fireExternalPowerDisconnect() {
-        val settings = App.provide(this).settings
-        val sessionUp = isSessionUp()
-        val enabled = settings.externalPowerDisconnect
-        // A missed POWER_CONNECTED would leave the timer running; the plug state is the backstop.
-        val chargerBack = isExternalPowerPresent()
-        if (!ExternalPowerDisconnectPolicy.shouldEndSession(enabled, sessionUp, chargerBack)) {
-            AppLog.i("AapService: external-power disconnect: not ending the session (enabled=$enabled, up=$sessionUp, powerBack=$chargerBack).")
-            // The session is gone inside the wait: the screen still follows the charger.
-            if (enabled && !sessionUp && !chargerBack) fireExternalPowerScreenOnly()
-            return
-        }
-        val grantHeld = ScreenPower.hasLockGrant(this)
-        val plan = ExternalPowerDisconnectPolicy.planAfterEnd(settings.externalPowerScreenOff, grantHeld)
-        if (settings.externalPowerScreenOff && ExternalPowerStep.SCREEN_OFF !in plan) {
-            AppLog.w("AapService: external-power disconnect: screen not turned off, no device admin grant")
-        }
-        externalPowerEndedWireless = commManager.isWirelessSession
-        screenOffAfterStandDown = ExternalPowerStep.SCREEN_OFF in plan
-        pendingStandDown = wifiLauncherManager.cleanupTicket()
-        pendingStandDownLabel = EXTERNAL_POWER_STAND_DOWN
-        externalPowerReturnOwed = true
-        val generation = synchronized(externalPowerLock) {
-            externalPowerEnding = true
-            externalPowerBackWhileEnding = false
-            externalPowerEndReached = false
-            ++externalPowerEndGeneration
-        }
-        AppLog.i("AapService: external-power disconnect: power stayed away; ending the session the way the Exit button does.")
-        commManager.disconnect(sendByeBye = true, isUserExit = true)
-        // A conflated state flow can skip this end's onDisconnected; without a bound the flags outlive it.
-        serviceScope.launch {
-            delay(ExternalPowerDisconnectPolicy.END_REACH_BOUND_MS)
-            dropExternalPowerEndIfUnreached(generation)
-        }
-    }
-
-    private fun dropExternalPowerEndIfUnreached(generation: Int) {
-        val dropped = synchronized(externalPowerLock) {
-            ExternalPowerDisconnectPolicy.dropsUnreachedEnd(
-                externalPowerEnding, externalPowerEndReached, generation == externalPowerEndGeneration
-            ).also { if (it && pendingStandDownLabel == EXTERNAL_POWER_STAND_DOWN) {
-                pendingStandDownLabel = null
-                pendingStandDown = null
-            } }
-        }
-        if (!dropped) return
-        AppLog.w("AapService: external-power disconnect: the session end never reached the stand-down in " +
-            "${ExternalPowerDisconnectPolicy.END_REACH_BOUND_MS}ms; dropping it.")
-        screenOffAfterStandDown = false
-        externalPowerReturnOwed = false
-        finishExternalPowerEnd()
-    }
-
-    /** A partial wake lock with a timeout, or null when the system refuses one. */
-    private fun holdCpuFor(ms: Long): PowerManager.WakeLock? = try {
-        (getSystemService(Context.POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OpenHeadunit::ExternalPowerDisconnect")
-            .apply { setReferenceCounted(false); acquire(ms) }
-    } catch (e: Exception) {
-        AppLog.w("AapService: external-power disconnect: could not hold the CPU awake for the timer: ${e.message}")
-        null
-    }
-
-    private fun onExternalPowerBack() {
-        val enabled = App.provide(this).settings.externalPowerDisconnect
-        if (ExternalPowerDisconnectPolicy.onPowerEvent(enabled, connected = true, sessionUp = isSessionUp(),
-                screenRow = false) ==
-            ExternalPowerArm.CANCEL && externalPowerJob?.also { it.cancel() } != null) {
-            externalPowerJob = null
-            AppLog.i("AapService: external-power disconnect: power is back; the pending disconnect is cancelled.")
-        }
-        val waits = synchronized(externalPowerLock) {
-            ExternalPowerDisconnectPolicy.returnWaitsForEnd(externalPowerReturnOwed, externalPowerEnding)
-                .also { if (it) externalPowerBackWhileEnding = true }
-        }
-        if (waits) {
-            AppLog.i("AapService: external-power disconnect: power is back while the session is still ending; the return runs once it has ended.")
-            return
-        }
-        val plan = ExternalPowerDisconnectPolicy.planOnReturn(externalPowerReturnOwed, externalPowerTurnedScreenOff)
-        externalPowerReturnOwed = false
-        externalPowerTurnedScreenOff = false
-        for (step in plan) when (step) {
-            ExternalPowerStep.SCREEN_ON -> turnScreenOn("external power back")
-            ExternalPowerStep.REARM -> {
-                userExitedAA = false
-                userExitCooldownUntil = 0L
-                if (externalPowerEndedWireless) {
-                    AppLog.i("AapService: external-power disconnect: power is back; re-arming the wireless bring-up.")
-                    startWirelessForSettings()
-                } else {
-                    AppLog.i("AapService: external-power disconnect: power is back; checking USB again.")
-                    usbLauncherManager.checkOnRequest(userRequested = true)
-                    if (wiredRearmOwedToPowerBack) launchWiredSessionRearm()
-                }
-                wiredRearmOwedToPowerBack = false
-            }
-            else -> {}
-        }
-    }
-
-    /** True when the sticky battery broadcast says a charger is plugged in; false when unreadable. */
-    private fun isExternalPowerPresent(): Boolean = try {
-        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
-    } catch (e: Exception) {
-        AppLog.w("AapService: external-power disconnect: could not read the plug state: ${e.message}")
-        false
-    }
-
-    /** Ends the external-power stand-down, and runs a power return that arrived while it ran. */
-    private fun finishExternalPowerEnd() {
-        val back = synchronized(externalPowerLock) {
-            externalPowerEnding = false
-            externalPowerBackWhileEnding.also { externalPowerBackWhileEnding = false }
-        }
-        if (back) serviceScope.launch(Dispatchers.Main) { onExternalPowerBack() }
-    }
-
-    /** Lights the panel by a wake lock and raises a screen where the panel or a keyguard needs one. */
-    internal fun turnScreenOn(source: String) {
-        // Read the panel before the wake lock lights it, or every request reads lit and raises nothing.
-        val keyguard = ScreenPower.isKeyguardLocked(this)
-        val raise = ScreenOnRaisePolicy.decide(
-            Build.VERSION.SDK_INT, ScreenPower.isInteractive(this), keyguard, commManager.isConnected
-        )
-        ScreenPower.wakeBriefly(this)
-        val intent = when (raise) {
-            ScreenOnRaise.NONE -> {
-                AppLog.i("AapService: turning the screen on ($source) by wake lock")
-                return
-            }
-            ScreenOnRaise.HOME -> Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                putExtra(MainActivity.EXTRA_TURN_SCREEN_ON, true)
-            }
-            ScreenOnRaise.PROJECTION -> AapProjectionActivity.intent(this).apply {
-                addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                putExtra(AapProjectionActivity.EXTRA_TURN_SCREEN_ON, true)
-            }
-        }
-        val strategy = ActivityLaunchPolicy.chooseLaunchStrategy(
-            Build.VERSION.SDK_INT, AppPermissions.isOverlayGranted(this), App.hasStartedActivity
-        )
-        val screen = if (raise == ScreenOnRaise.PROJECTION) "the projection" else "the home screen"
-        AppLog.i("AapService: turning the screen on ($source) by wake lock and $screen by $strategy (keyguard=$keyguard)")
-        when (strategy) {
-            ActivityLaunchPolicy.LaunchStrategy.DIRECT ->
-                try { startActivity(intent) } catch (e: Exception) { AppLog.e("AapService: screen-on launch failed: ${e.message}") }
-            ActivityLaunchPolicy.LaunchStrategy.OVERLAY ->
-                if (!launchViaOverlayTrampoline(intent)) {
-                    try { startActivity(intent) } catch (e: Exception) { AppLog.e("AapService: screen-on launch failed: ${e.message}") }
-                }
-            ActivityLaunchPolicy.LaunchStrategy.NOTIFICATION -> launchProjectionViaNotification(intent)
-        }
-    }
-
-    private fun cancelAllBtAutoDisconnects() {
-        btAutoDisconnectJobs.values.forEach { it.cancel() }
-        btAutoDisconnectJobs.clear()
-    }
 
     /**
      * A network arrived, from whichever of the two event sources this API level has. Kicks the
@@ -3452,7 +2995,7 @@ class AapService : Service() {
         return true
     }
 
-    private fun launchWiredSessionRearm() {
+    internal fun launchWiredSessionRearm() {
         AppLog.i("AapService: wired session ended — re-arming wireless mode ${App.provide(this).settings.wifiConnectionMode}")
         serviceScope.launch {
             delay(1500) // Same settle the Native AA reconnect path allows the P2P hardware.
@@ -3670,149 +3213,8 @@ class AapService : Service() {
         }
     }
 
-    private var wifiLockAcquiredAtMs = 0L
+    internal var wifiLockAcquiredAtMs = 0L
 
-    private fun wifiLockHeldForMs(): Long? =
-        wifiLockAcquiredAtMs.takeIf { it != 0L }?.let { SystemClock.elapsedRealtime() - it }
-
-    private fun acquireWifiLock() {
-        val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        if (wifiLock == null) {
-            wifiLock = wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "HeadunitRevived:Connection")
-        }
-        if (wifiLock?.isHeld == false) {
-            wifiLock?.acquire()
-            wifiLockAcquiredAtMs = SystemClock.elapsedRealtime()
-            AppLog.i("WifiLock acquired (HIGH_PERF)")
-        }
-        // LOW_LATENCY disables radio power-save batching while projection is visible. Retain
-        // HIGH_PERF as well: Android uses it when the screen is off or the app is backgrounded.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                if (lowLatencyWifiLock == null) {
-                    lowLatencyWifiLock = wifiManager.createWifiLock(
-                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "OpenHeadunit:LowLatency"
-                    ).apply { setReferenceCounted(false) }
-                }
-                if (lowLatencyWifiLock?.isHeld == false) {
-                    lowLatencyWifiLock?.acquire()
-                    AppLog.i("WifiLock acquired (LOW_LATENCY, active when foreground and screen on)")
-                }
-            } catch (e: RuntimeException) {
-                AppLog.w("Low-latency WiFi lock unavailable; keeping HIGH_PERF: ${e.message}")
-            }
-        }
-    }
-
-    private fun releaseWifiLock() {
-        if (lowLatencyWifiLock?.isHeld == true) {
-            lowLatencyWifiLock?.release()
-            AppLog.i("Low-latency WifiLock released")
-        }
-        if (wifiLock?.isHeld == true) {
-            wifiLock?.release()
-            wifiLockAcquiredAtMs = 0L
-            AppLog.i("WifiLock released")
-        }
-    }
-
-    /**
-     * Brings the dummy VPN up and records who it is for.
-     *
-     * [VpnControl.isPrepared] is a *query*, not a prompt: it is true once this app is the prepared
-     * VPN app, which is the state the settings toggle left behind after its one consent dialog.
-     * False means consent was never given, was revoked, or another VPN app has taken the slot, and
-     * a Service can resolve none of those. On the Play Store flavor it is always false.
-     */
-    private fun startDummyVpn(owner: DummyVpnPolicy.Owner) {
-        if (!VpnControl.isPrepared(this)) {
-            AppLog.w(
-                "AapService: the dummy VPN was wanted (owner=$owner) but this app is not the " +
-                    "prepared VPN app - consent was never given, was withdrawn, or another VPN " +
-                    "app holds the slot. Re-arm it in Settings > Advanced under Android Auto mode."
-            )
-            return
-        }
-        VpnControl.startVpn(this, excludeSelf = owner == DummyVpnPolicy.Owner.SESSION)
-        dummyVpnOwner = owner
-        AppLog.i(
-            "AapService: dummy VPN requested (owner=$owner). While it is up, other apps on this " +
-                "unit have no IPv4."
-        )
-    }
-
-    /**
-     * Takes the dummy VPN down, but only for a teardown that owns it - see [DummyVpnPolicy].
-     */
-    fun stopDummyVpn(reason: DummyVpnPolicy.Reason) {
-        val owner = dummyVpnOwner
-        if (!DummyVpnPolicy.shouldStop(owner, reason)) return
-        AppLog.i("AapService: releasing the dummy VPN (owner=$owner, reason=$reason)")
-        VpnControl.stopVpn(this)
-        dummyVpnOwner = null
-        selfLauncherManager.stopDummyVpnWatchdog()
-    }
-
-    /**
-     * Brings the dummy VPN up for an ordinary Native AA session when the user asked for it.
-     *
-     * The mode test is not redundant with the setting: the toggle only renders inside the Native
-     * AA block, so a user who turns it on and then switches connection mode keeps a preference
-     * they can no longer see. Without this, that preference would put a blackholing tun on a USB
-     * session.
-     */
-    private fun maybeStartSessionDummyVpn() {
-        selfLauncherManager.stopDummyVpnWatchdog()
-
-        val available = VpnControl.isVpnAvailable() &&
-            DummyVpnPolicy.supportsSessionVpn(Build.VERSION.SDK_INT)
-        val wanted = DummyVpnPolicy.shouldStartForSession(
-            keepDuringSession = App.provide(this).settings.keepDummyVpnDuringSession,
-            // The same value the settings list gates the toggle on, so what a user can see and
-            // what runs cannot drift. activeWifiMode is deliberately not used: stopWirelessServer()
-            // resets it to -1, and a session that outlives one of those would go unprotected.
-            nativeWirelessSession = commManager.isWirelessSession &&
-                App.provide(this).settings.wifiConnectionMode == WifiLauncherMode.NATIVE,
-            currentOwner = dummyVpnOwner,
-            selfMode = selfLauncherManager.isActive,
-            vpnAvailable = available,
-            // Short-circuited on purpose: the Play Store flavor must not reach a prepare() call
-            // at all, and the stub would answer false anyway.
-            alreadyPrepared = available && VpnControl.isPrepared(this),
-        )
-        if (wanted) startDummyVpn(DummyVpnPolicy.Owner.SESSION)
-    }
-
-    /**
-     * Acquires a partial wake lock to resist MediaTek/Reglink background power
-     * saving that force-stops third-party apps when ACC is off.
-     * The wake lock has a 10-minute timeout as a safety net.
-     */
-    private fun acquireBootWakeLock() {
-        if (bootWakeLock?.isHeld == true) return
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        bootWakeLock = pm.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK,
-            "HeadunitRevived::BootAutoStart"
-        ).apply {
-            acquire(10 * 60 * 1000L) // 10 minute timeout
-        }
-        AppLog.i("Boot WakeLock acquired (10min timeout)")
-
-        // Log battery optimization status for diagnostics
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val exempt = pm.isIgnoringBatteryOptimizations(packageName)
-            AppLog.i("Battery optimization exempt: $exempt")
-        }
-    }
-
-    private fun releaseBootWakeLock() {
-        if (bootWakeLock?.isHeld == true) {
-            bootWakeLock?.release()
-            AppLog.i("Boot WakeLock released")
-        }
-        bootWakeLock = null
-    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         AppLog.i("AapService: onTaskRemoved — attempting restart")
@@ -3855,7 +3257,7 @@ class AapService : Service() {
         autoResumePlaybackJob = null
         mediaMetadataDecodeJob?.cancel()
         cachedAaAlbumArtBitmap = null
-        mediaNotification.cancel()
+        cancelMediaNotification()
         commManager.onAaMediaMetadata = null
         commManager.onAaPlaybackStatus = null
         commManager.onAaPresentationClosed = null
@@ -3956,7 +3358,7 @@ class AapService : Service() {
         }
     }
 
-    private fun startWirelessForSettings() {
+    internal fun startWirelessForSettings() {
         releaseParkedHct()
         // Asked for from the UI, so the user is present: release the boot-loop pause
         // rather than silently ignoring them.
@@ -4639,238 +4041,14 @@ class AapService : Service() {
         notificationManager.notify(1, createNotification())
     }
 
-    /**
-     * Launch MainActivity after boot using a cascading fallback chain designed
-     * to work across stock AOSP head units, Xiaomi MIUI/HyperOS, Samsung One UI,
-     * Huawei EMUI, OPPO ColorOS, and other OEM ROMs.
-     *
-     * Strategy order:
-     * 1. Direct startActivity (Android < 10, or any device without background
-     *    activity restrictions — works on most head units running AOSP)
-     * 2. Overlay window trampoline (Android 10+): creates a zero-size invisible
-     *    overlay giving the app a "visible" context. Bypasses MIUI, EMUI, ColorOS
-     *    background start restrictions. Requires SYSTEM_ALERT_WINDOW.
-     * 3. Full-screen intent notification (Android 10+): high-priority notification
-     *    with fullScreenIntent. Works on stock Android 10-13 and Samsung. On
-     *    Android 14+ needs USE_FULL_SCREEN_INTENT permission.
-     * 4. Tap-to-open notification (last resort): user taps notification to open.
-     */
-    /**
-     * Launches MainActivity when reopenOnReconnection is enabled and no activity is currently
-     * visible. Uses the same overlay trampoline technique as boot auto-start to bypass OEM
-     * background activity start restrictions.
-     */
-    fun launchMainActivityIfNeeded(source: String, defersToAndroid: Boolean = false) {
-        val settings = App.provide(this).settings
-        if (!settings.effectiveAutoStartOnUsb || !settings.reopenOnReconnection) return
-        if (!AutoConnectHoldPolicy.raisesUi(SettingsActivity.isVisible, usbLauncherManager.cancelledByUser)) {
-            AppLog.i("Reopen on reconnection: not raised over settings or after the status pill's X ($source)")
-            return
-        }
-        // The attach activity raises the app once the user answers Android's chooser.
-        if (defersToAndroid) {
-            AppLog.i("Reopen on reconnection: not raised, Android owns the USB ask (its chooser or another app's default) ($source)")
-            return
-        }
-
-        AppLog.i("Reopen on reconnection: launching MainActivity ($source)")
-        launchMainActivityOnBoot()
-    }
-
-    private fun launchMainActivityOnBoot() {
-        // Android < 10: no background activity start restrictions
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            AppLog.i("Boot auto-start: launching directly (API ${Build.VERSION.SDK_INT} < 29)")
-            launchDirectly()
-            return
-        }
-
-        // Android 10+: try overlay trampoline (bypasses all known OEM restrictions)
-        if (AppPermissions.isOverlayGranted(this)) {
-            AppLog.i("Boot auto-start: launching via overlay window trampoline")
-            if (launchViaOverlayTrampoline()) return
-        }
-
-        // Fallback: full-screen intent notification
-        AppLog.i("Boot auto-start: falling back to full-screen intent notification")
-        launchViaFullScreenIntent()
-    }
-
-    private fun launchDirectly() {
-        try {
-            val launchIntent = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                putExtra(MainActivity.EXTRA_LAUNCH_SOURCE, "Boot auto-start")
-            }
-            startActivity(launchIntent)
-            AppLog.i("Boot auto-start: direct startActivity succeeded")
-        } catch (e: Exception) {
-            AppLog.e("Boot auto-start: direct startActivity failed: ${e.message}")
-            launchViaFullScreenIntent()
-        }
-    }
-
-    private fun launchViaOverlayTrampoline(): Boolean {
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(MainActivity.EXTRA_LAUNCH_SOURCE, "Boot auto-start")
-        }
-        return launchViaOverlayTrampoline(launchIntent)
-    }
-
-    private fun launchViaOverlayTrampoline(launchIntent: Intent, displayOptions: Bundle? = null): Boolean {
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_SYSTEM_ALERT
-
-        val params = WindowManager.LayoutParams(
-            0, 0, overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        )
-        val view = View(this)
-        return try {
-            wm.addView(view, params)
-            startActivity(launchIntent, displayOptions)
-            AppLog.i("Overlay trampoline: startActivity succeeded")
-            true
-        } catch (e: Exception) {
-            AppLog.e("Overlay trampoline failed: ${e.message}")
-            false
-        } finally {
-            try { wm.removeView(view) } catch (_: Exception) {}
-        }
-    }
-
-    private fun launchViaFullScreenIntent() {
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(MainActivity.EXTRA_LAUNCH_SOURCE, "Boot auto-start")
-        }
-        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
-        val fullScreenPi = PendingIntent.getActivity(this, 200, launchIntent, piFlags)
-
-        val notification = NotificationCompat.Builder(this, App.bootStartChannel)
-            .setSmallIcon(R.drawable.ic_stat_aa)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setContentTitle(getString(R.string.app_name))
-            .setContentText(getString(R.string.notification_service_running))
-            .setFullScreenIntent(fullScreenPi, true)
-            .setContentIntent(fullScreenPi)
-            .setAutoCancel(true)
-            .build()
-
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(BOOT_START_NOTIFICATION_ID, notification)
-
-        // Dismiss the boot notification after a short delay
-        serviceScope.launch {
-            delay(5000)
-            nm.cancel(BOOT_START_NOTIFICATION_ID)
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // Boot-loop guard
-    // -------------------------------------------------------------------------
-
-    /**
-     * Whether to skip wireless bring-up because starting it appears to be crashing the device, and
-     * posts the notice explaining that if so.
-     *
-     * See [BootLoopPolicy]. The decision is taken from the strike count the receiver has already
-     * written, so it needs nothing from the start intent and can run here in onCreate.
-     */
-    private fun applyBootLoopGuard(): Boolean {
-        if (Settings.isWirelessPausedByBootLoop(this)) {
-            AppLog.w("AapService: Wireless is still paused from an earlier boot loop. Open the app to re-enable it.")
-            notifyBootLoopPause()
-            return true
-        }
-        val strikes = Settings.getBootLoopStrikes(this)
-        if (!BootLoopPolicy.shouldPauseWireless(strikes)) return false
-
-        AppLog.w(
-            "AapService: $strikes boot-started runs in a row ended before " +
-                "${BootLoopPolicy.HEALTHY_RUN_MS / 1000}s. Pausing wireless bring-up — on some head units " +
-                "the WiFi stack takes the whole system down when a phone joins, and auto-start then " +
-                "repeats it forever."
-        )
-        Settings.setWirelessPausedByBootLoop(this, true)
-        notifyBootLoopPause()
-        return true
-    }
-
-    /**
-     * Clears the strikes once this run has lasted long enough to count as healthy.
-     *
-     * Deliberately time-based rather than hung off a successful connection: on the head unit this
-     * guard was written for, one cycle reached a complete projection session with audio playing and
-     * the system died anyway, so a connection-based signal would reset the count every pass.
-     */
-    private fun scheduleBootLoopStrikeClear() {
-        if (Settings.getBootLoopStrikes(this) == 0) return
-        serviceScope.launch {
-            delay(BootLoopPolicy.HEALTHY_RUN_MS)
-            AppLog.i("AapService: This run has lasted ${BootLoopPolicy.HEALTHY_RUN_MS / 1000}s. Clearing the boot-loop strikes.")
-            Settings.setBootLoopStrikes(this@AapService, 0)
-        }
-    }
-
-    /**
-     * Tells the user wireless was left off and what to do about it. Names the WiFi Direct join when
-     * that is the configuration, because on the units this happens to, switching the Native AA
-     * transport to the head unit's own hotspot avoids the P2P path altogether.
-     */
-    private fun notifyBootLoopPause() {
-        val settings = App.provide(this).settings
-        val onNativeWifiDirect = settings.wifiConnectionMode == WifiLauncherMode.NATIVE &&
-            settings.nativeApStrategy == NativeStrategy.WIFI_DIRECT
-        val text = getString(
-            if (onNativeWifiDirect) R.string.boot_loop_paused_native_wifi_direct
-            else R.string.boot_loop_paused_generic
-        )
-
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(MainActivity.EXTRA_LAUNCH_SOURCE, "Boot-loop guard")
-        }
-        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
-        val pi = PendingIntent.getActivity(this, 201, launchIntent, piFlags)
-
-        val notification = NotificationCompat.Builder(this, App.bootStartChannel)
-            .setSmallIcon(R.drawable.ic_stat_aa)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setContentTitle(getString(R.string.boot_loop_paused_title))
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setContentIntent(pi)
-            .setAutoCancel(true)
-            .build()
-
-        try {
-            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                .notify(BOOT_LOOP_NOTIFICATION_ID, notification)
-        } catch (e: Exception) {
-            AppLog.w("AapService: Could not post the boot-loop notice: ${e.message}")
-        }
-    }
 
     // -------------------------------------------------------------------------
     // Companion
     // -------------------------------------------------------------------------
 
     companion object {
-        private const val CAR_MODE_OWNER_PREFS = "car_mode_owner"
-        private const val CAR_MODE_HELD_KEY = "car-mode-held"
+        internal const val CAR_MODE_OWNER_PREFS = "car_mode_owner"
+        internal const val CAR_MODE_HELD_KEY = "car-mode-held"
 
         @Volatile
         var instance: AapService? = null
@@ -4916,8 +4094,8 @@ class AapService : Service() {
          */
         val scanningState = MutableStateFlow(false)
 
-        private const val BOOT_START_NOTIFICATION_ID = 42
-        private const val BOOT_LOOP_NOTIFICATION_ID = 43
+        internal const val BOOT_START_NOTIFICATION_ID = 42
+        internal const val BOOT_LOOP_NOTIFICATION_ID = 43
         private const val PROJECTION_LAUNCH_NOTIFICATION_ID = 43
 
         // Service action strings used with startService() and sendBroadcast()
@@ -4948,9 +4126,9 @@ class AapService : Service() {
         const val ACTION_RESTART_AUDIO           = "com.andrerinas.openheadunit.aap.action.RESTART_AUDIO"
         const val ACTION_RAISE_PROJECTION        = "com.andrerinas.openheadunit.aap.action.RAISE_PROJECTION"
         const val ACTION_TURN_SCREEN_ON          = "com.andrerinas.openheadunit.aap.action.TURN_SCREEN_ON"
-        private const val EXTERNAL_POWER_STAND_DOWN = "external-power disconnect"
-        private const val EXTERNAL_POWER_HOLD_MARGIN_MS = 30_000L
-        private const val EXTERNAL_POWER_STEP_MS = 5_000L
+        internal const val EXTERNAL_POWER_STAND_DOWN = "external-power disconnect"
+        internal const val EXTERNAL_POWER_HOLD_MARGIN_MS = 30_000L
+        internal const val EXTERNAL_POWER_STEP_MS = 5_000L
 
         /** Every action [onStartCommand] has a branch for; an automation relay outside it is dropped silently. */
         val HANDLED_START_ACTIONS: Set<String> = setOf(
